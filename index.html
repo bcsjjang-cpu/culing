@@ -1,0 +1,1622 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>모던 2:2 가족 컬링 - 자동 전체화면 패치</title>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #0f172a; user-select: none;
+        }
+        #gameCanvas {
+            display: block; touch-action: none;
+            background: radial-gradient(circle at center, rgba(236, 254, 255, 0.5) 0%, rgba(186, 230, 253, 0.3) 100%),
+                        linear-gradient(to bottom right, #f8fafc 0%, #bae6fd 50%, #0284c7 100%);
+        }
+        
+        .hud-top {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(8px);
+            padding: 12px 30px; border-radius: 30px; box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            display: flex; gap: 25px; align-items: center; font-size: 18px; font-weight: 700;
+            color: #334155; border: 2px solid rgba(255,255,255,0.6); z-index: 10;
+        }
+        .round-info-container { 
+            background: #1e293b; color: white; padding: 8px 18px; border-radius: 20px; 
+            font-size: 15px; font-weight: 900; letter-spacing: 1px; box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+        /* 점수판 가시성 대폭 개선 (스코어 박스 디자인) */
+        .score-board { display: flex; align-items: center; gap: 20px; }
+        .team-score-wrapper { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+        .team-info-row { display: flex; align-items: center; gap: 10px; margin-bottom: 2px; }
+        .team-name-label { font-size: 16px; font-weight: 900; white-space: nowrap; }
+        .team-a-label { color: #ef4444; }
+        .team-b-label { color: #d97706; }
+        .score-box {
+            background: #0f172a; color: white; font-size: 24px; font-weight: 900;
+            padding: 3px 14px; border-radius: 8px; min-width: 25px; text-align: center;
+            box-shadow: inset 0 2px 6px rgba(0,0,0,0.5); font-family: 'Consolas', 'Monaco', monospace;
+        }
+        .score-box.team-a { border-bottom: 3px solid #ef4444; color: #fca5a5; }
+        .score-box.team-b { border-bottom: 3px solid #facc15; color: #fef08a; }
+        .score-vs { font-size: 14px; font-weight: 900; color: #94a3b8; margin: 0 -5px; }
+
+        /* 남은 스톤 표시 UI */
+        .stone-indicators { display: flex; gap: 5px; align-items: center; }
+        .mini-stone {
+            width: 14px; height: 14px; border-radius: 50%;
+            position: relative; box-shadow: 0 2px 4px rgba(0,0,0,0.15);
+        }
+        .mini-stone.team-a { background: #ef4444; border: 2px solid #991b1b; }
+        .mini-stone.team-b { background: #facc15; border: 2px solid #a16207; }
+        .mini-stone::after {
+            content: ''; position: absolute;
+            top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 6px; height: 6px; background: #fff; border-radius: 50%;
+        }
+        .mini-stone.used {
+            background: rgba(0,0,0,0.05); border: 2px dashed #cbd5e1; box-shadow: none;
+        }
+        .mini-stone.used::after { display: none; }
+
+        /* 타이머 UI 렌더링 최적화 적용 */
+        .turn-timer {
+            position: absolute; top: 120px; left: 50%; transform: translateX(-50%);
+            font-size: 45px; font-weight: 900; color: #fff;
+            text-shadow: 0 4px 15px rgba(0,0,0,0.6);
+            z-index: 10; display: none; transition: color 0.3s;
+            background: rgba(15, 23, 42, 0.8); padding: 5px 25px; border-radius: 20px; 
+            will-change: transform;
+        }
+        .turn-timer.warning {
+            color: #ef4444; text-shadow: 0 0 25px rgba(239, 68, 68, 1);
+            animation: heartbeat 0.8s infinite;
+        }
+        @keyframes heartbeat { 
+            0% { transform: translateX(-50%) scale(1); } 
+            50% { transform: translateX(-50%) scale(1.25); } 
+            100% { transform: translateX(-50%) scale(1); } 
+        }
+
+        .hud-left-panel {
+            position: absolute; bottom: 30px; left: 30px; 
+            background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(12px);
+            padding: 25px 30px; border-radius: 20px; box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+            display: flex; flex-direction: column; align-items: stretch; gap: 18px;
+            color: white; border: 1px solid rgba(255,255,255,0.1); z-index: 10;
+            min-width: 260px;
+        }
+        .turn-indicator { font-size: 22px; font-weight: 900; letter-spacing: 1px; text-align: center; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 15px;}
+        .team-a-score-text { color: #ef4444; }
+        .team-b-score-text { color: #eab308; text-shadow: 1px 1px 0px rgba(0,0,0,0.1); }
+        .skill-info { font-size: 13px; color: #94a3b8; text-align: center; margin-top: -10px; min-height: 20px; font-weight: bold;}
+        
+        .controls-info { display: flex; flex-direction: column; gap: 15px; }
+        .stat-box { background: rgba(0,0,0,0.3); padding: 12px 20px; border-radius: 10px; font-size: 14px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+        .stat-value { font-size: 24px; color: #38bdf8; font-family: 'Consolas', 'Monaco', monospace; transition: color 0.2s;}
+        
+        .nice-shot { color: #facc15 !important; text-shadow: 0 0 10px rgba(250, 204, 21, 0.8); transform: scale(1.1); display: inline-block;}
+
+        .curl-btns { display: flex; gap: 8px; justify-content: space-between; }
+        .curl-btn { flex: 1; background: transparent; color: white; border: 2px solid #64748b; padding: 10px 5px; border-radius: 10px; font-size: 14px; font-weight: bold; cursor: pointer; transition: all 0.2s; text-align: center; }
+        .curl-btn:hover { background: rgba(255,255,255,0.1); }
+        .curl-btn.selected { background: #38bdf8; border-color: #38bdf8; color: #0f172a; box-shadow: 0 0 15px rgba(56, 189, 248, 0.7); }
+
+        .skill-btn {
+            background: linear-gradient(135deg, #a855f7, #ec4899); border: none; color: white;
+            padding: 15px; border-radius: 12px; font-size: 16px; font-weight: 900;
+            cursor: pointer; transition: all 0.2s; box-shadow: 0 4px 15px rgba(236, 72, 153, 0.4);
+            font-family: 'Noto Sans KR', sans-serif; text-align: center; margin-top: 5px;
+        }
+        .skill-btn:hover { transform: scale(1.02); }
+        .skill-btn:active { transform: scale(0.98); }
+        .skill-btn.active-skill { box-shadow: 0 0 25px rgba(236, 72, 153, 0.8); animation: pulse 1s infinite; border: 2px solid white; }
+        .skill-btn:disabled { background: #475569; color: #94a3b8; cursor: not-allowed; box-shadow: none; animation: none; border: none;}
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+
+        .fullscreen-btn {
+            position: absolute; bottom: 30px; right: 30px;
+            background: rgba(15, 23, 42, 0.85); backdrop-filter: blur(12px);
+            color: white; border: 1px solid rgba(255,255,255,0.1);
+            padding: 15px 25px; border-radius: 20px; font-size: 18px; font-weight: 900;
+            cursor: pointer; transition: all 0.2s; z-index: 50; box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+            font-family: 'Noto Sans KR', sans-serif;
+        }
+        
+        .team-chars { position: absolute; top: 20px; display: flex; gap: 25px; z-index: 5; }
+        .team-a-chars { left: 40px; }
+        .team-b-chars { right: 40px; }
+        .char-portrait {
+            width: 70px; height: 70px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(5px);
+            display: flex; justify-content: center; align-items: center; flex-direction: column;
+            font-size: 35px; box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            border: 4px solid #ccc; transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            opacity: 0.6; filter: grayscale(0.5); position: relative;
+        }
+        .char-name { position: absolute; bottom: -25px; font-size: 14px; font-weight: 900; color: #1e293b; text-shadow: 1px 1px 2px white; white-space: nowrap;}
+        .skill-badge { position: absolute; top: -10px; right: -10px; font-size: 20px; background: white; border-radius: 50%; box-shadow: 0 2px 5px rgba(0,0,0,0.3); width: 28px; height: 28px; display: flex; justify-content: center; align-items: center; }
+        .skill-used { filter: grayscale(1); opacity: 0.3; }
+
+        .team-a-chars .char-portrait { border-color: #cc0000; }
+        .team-b-chars .char-portrait { border-color: #facc15; }
+        .char-portrait.active { transform: scale(1.3); opacity: 1; filter: grayscale(0); z-index: 20; }
+        .team-a-chars .char-portrait.active { color: #cc0000; box-shadow: 0 0 20px rgba(204,0,0,0.6); }
+        .team-b-chars .char-portrait.active { color: #facc15; box-shadow: 0 0 20px rgba(250,204,21,0.6); }
+
+        .overlay-bg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(8px); z-index: 100; display: flex; justify-content: center; align-items: center; }
+        
+        .start-menu-box {
+            background: white; padding: 40px 50px; border-radius: 30px; text-align: center;
+            max-width: 800px; width: 90%; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            border: 5px solid #38bdf8; animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); max-height: 90vh; overflow-y: auto;
+        }
+        .start-menu-box h1 { margin-top: 0; font-size: 32px; color: #1e293b; margin-bottom: 10px; }
+        
+        .settings-area { background: #f8fafc; padding: 15px; border-radius: 15px; margin-bottom: 20px; border: 2px dashed #cbd5e1; }
+        .settings-area h3 { margin: 0 0 10px 0; font-size: 18px; color: #334155; }
+        .team-setup-container { display: flex; gap: 20px; justify-content: center; margin-bottom: 15px; }
+        .team-setup-box { flex: 1; background: white; padding: 15px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); text-align: left; }
+        .a-team-box { border-left: 5px solid #ef4444; }
+        .b-team-box { border-left: 5px solid #eab308; }
+        .team-setup-box h4 { margin: 0 0 10px 0; text-align: center; }
+        .team-setup-box select { width: 100%; padding: 8px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #cbd5e1; font-family: 'Noto Sans KR'; font-weight: bold; }
+        
+        .game-options { display: flex; flex-direction: column; gap: 12px; background: white; padding: 15px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .game-options-row { display: flex; justify-content: center; align-items: center; gap: 25px; flex-wrap: wrap; }
+        .game-options label { font-weight: bold; color: #1e293b; }
+        .game-options select { padding: 6px 12px; border-radius: 6px; font-family: 'Noto Sans KR'; font-weight: bold; border: 1px solid #cbd5e1; background-color: #f8fafc; }
+
+        .char-guide { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 20px; text-align: left;}
+        .guide-item { background: #f1f5f9; padding: 10px; border-radius: 10px; display: flex; gap: 10px; align-items: center;}
+        .guide-icon { font-size: 30px; }
+        .guide-desc h4 { margin: 0 0 3px 0; color: #0f172a; font-size: 14px;}
+        .guide-desc p { margin: 0; font-size: 11px; color: #475569; word-break: keep-all;}
+
+        .mode-btns { display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; }
+        .mode-btn {
+            flex: 1; min-width: 200px; padding: 20px 15px; border: none; border-radius: 20px;
+            font-size: 20px; font-weight: 900; cursor: pointer; transition: all 0.2s;
+            font-family: 'Noto Sans KR', sans-serif; display: flex; flex-direction: column; gap: 5px; align-items: center;
+        }
+        .mode-btn.dynamic { background: #fef08a; color: #854d0e; box-shadow: 0 8px 0 #eab308; }
+        .mode-btn.dynamic:active { transform: translateY(8px); box-shadow: 0 0 0 #eab308; }
+        .mode-btn.static { background: #cbd5e1; color: #334155; box-shadow: 0 8px 0 #94a3b8; }
+        .mode-btn.static:active { transform: translateY(8px); box-shadow: 0 0 0 #94a3b8; }
+        
+        @keyframes popIn { 0% { transform: scale(0.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+
+        #resultOverlay { display: none; }
+        .result-box {
+            position: absolute; left: 5%; top: 50%; transform: translateY(-50%);
+            background: white; padding: 40px; border-radius: 30px; text-align: center;
+            max-width: 500px; width: 80%; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            border: 5px solid #38bdf8; animation: slideInLeft 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        @keyframes slideInLeft { 0% { transform: translate(-100%, -50%); opacity: 0; } 100% { transform: translate(0, -50%); opacity: 1; } }
+        
+        .result-title { font-size: 32px; font-weight: 900; margin-top: 0; margin-bottom: 20px; color: #1e293b; }
+        .result-desc { font-size: 20px; line-height: 1.6; color: #334155; margin-bottom: 30px; word-break: keep-all; }
+        .result-highlight { background: #fef08a; padding: 5px 10px; border-radius: 10px; font-weight: bold; color: #854d0e; }
+        .next-btn {
+            background: #38bdf8; color: white; border: none; padding: 15px 40px; font-size: 24px;
+            font-weight: 900; border-radius: 15px; cursor: pointer; box-shadow: 0 6px 0 #0284c7; transition: all 0.1s; font-family: 'Noto Sans KR', sans-serif;
+        }
+        .next-btn:active { transform: translateY(6px); box-shadow: 0 0 0 #0284c7; }
+        
+        @media (max-width: 768px) {
+            .char-guide { grid-template-columns: 1fr; }
+            .team-setup-container { flex-direction: column; gap: 10px; }
+            .game-options-row { gap: 10px; }
+            .result-box { left: 50%; top: auto; bottom: 5%; transform: translateX(-50%); width: 90%; }
+            @keyframes slideInLeft { 0% { transform: translate(-50%, 100%); opacity: 0; } 100% { transform: translate(-50%, 0); opacity: 1; } }
+            .mode-btns { flex-direction: column; }
+            .hud-left-panel { min-width: 220px; padding: 15px; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="team-chars team-a-chars" id="teamAContainer"></div>
+    <div class="team-chars team-b-chars" id="teamBContainer"></div>
+
+    <button id="fullscreenBtn" class="fullscreen-btn" onclick="toggleFullScreen()">📺 전체화면</button>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div class="hud-top">
+        <div id="roundInfoContainer" class="round-info-container">ROUND <span id="roundDisplay">1</span>/5</div>
+        <div class="score-board">
+            <div class="team-score-wrapper">
+                <div class="team-info-row">
+                    <span class="team-name-label team-a-label">🔴 팀 A</span>
+                    <div class="score-box team-a" id="scoreA">0</div>
+                </div>
+                <div id="stonesIndicatorA" class="stone-indicators"></div>
+            </div>
+            
+            <div class="score-vs">VS</div>
+            
+            <div class="team-score-wrapper">
+                <div class="team-info-row">
+                    <div class="score-box team-b" id="scoreB">0</div>
+                    <span class="team-name-label team-b-label">팀 B 🟡</span>
+                </div>
+                <div id="stonesIndicatorB" class="stone-indicators" style="flex-direction: row-reverse;"></div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="timerDisplay" class="turn-timer">20</div>
+
+    <div class="hud-left-panel">
+        <div id="turnDisplay" class="turn-indicator team-a-score-text">팀 A 턴!</div>
+        <div id="skillDescDisplay" class="skill-info">스킬 정보</div>
+        
+        <button id="skillBtn" class="skill-btn" onclick="toggleSkill(event)">⚡ 필살기 장전</button>
+
+        <div class="controls-info">
+            <div class="stat-box">
+                <span>파워 (POWER)</span>
+                <span id="powerValue" class="stat-value">0</span>
+            </div>
+            <div class="stat-box">
+                <span>각도 (ANGLE)</span>
+                <span id="angleValue" class="stat-value">0°</span>
+            </div>
+            <div class="curl-btns">
+                <button class="curl-btn" value="left" onclick="selectCurl(event, 'left')">◀ 좌측</button>
+                <button class="curl-btn selected" value="none" onclick="selectCurl(event, 'none')">직선</button>
+                <button class="curl-btn" value="right" onclick="selectCurl(event, 'right')">우측 ▶</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="startMenuOverlay" class="overlay-bg">
+        <div class="start-menu-box">
+            <h1>🥌 모던 2:2 가족 컬링</h1>
+            
+            <div class="settings-area">
+                <h3>⚙️ 게임 설정</h3>
+                <div class="team-setup-container">
+                    <div class="team-setup-box a-team-box">
+                        <h4 style="color:#ef4444;">🔴 팀 A (선공)</h4>
+                        <select id="teamA1">
+                            <option value="아빠" selected>👨 1번: 아빠</option>
+                            <option value="유주">👧 1번: 유주</option>
+                            <option value="엄마">👩 1번: 엄마</option>
+                            <option value="다온">👦 1번: 다온</option>
+                            <option value="할머니">👵 1번: 할머니</option>
+                            <option value="할아버지">👴 1번: 할아버지</option>
+                        </select>
+                        <select id="teamA2">
+                            <option value="아빠">👨 2번: 아빠</option>
+                            <option value="유주" selected>👧 2번: 유주</option>
+                            <option value="엄마">👩 2번: 엄마</option>
+                            <option value="다온">👦 2번: 다온</option>
+                            <option value="할머니">👵 2번: 할머니</option>
+                            <option value="할아버지">👴 2번: 할아버지</option>
+                        </select>
+                    </div>
+                    <div class="team-setup-box b-team-box">
+                        <h4 style="color:#eab308;">🟡 팀 B (후공)</h4>
+                        <select id="teamB1">
+                            <option value="아빠">👨 1번: 아빠</option>
+                            <option value="유주">👧 1번: 유주</option>
+                            <option value="엄마" selected>👩 1번: 엄마</option>
+                            <option value="다온">👦 1번: 다온</option>
+                            <option value="할머니">👵 1번: 할머니</option>
+                            <option value="할아버지">👴 1번: 할아버지</option>
+                        </select>
+                        <select id="teamB2">
+                            <option value="아빠">👨 2번: 아빠</option>
+                            <option value="유주">👧 2번: 유주</option>
+                            <option value="엄마">👩 2번: 엄마</option>
+                            <option value="다온" selected>👦 2번: 다온</option>
+                            <option value="할머니">👵 2번: 할머니</option>
+                            <option value="할아버지">👴 2번: 할아버지</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="game-options">
+                    <div class="game-options-row">
+                        <div style="display: flex; gap:10px; align-items: center;">
+                            <label for="itemMode">🎁 모드:</label>
+                            <select id="itemMode">
+                                <option value="normal" selected>기본 스킬</option>
+                                <option value="no_item">노템전</option>
+                                <option value="random">랜덤전</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; gap:10px; align-items: center;">
+                            <label for="skillUseCount">⚡ 스킬 횟수:</label>
+                            <select id="skillUseCount">
+                                <option value="1" selected>1회</option>
+                                <option value="2">2회</option>
+                                <option value="3">3회</option>
+                                <option value="5">5회</option>
+                                <option value="99">무한</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="game-options-row">
+                        <div style="display: flex; gap:10px; align-items: center;">
+                            <label for="powerOption">💪 파워 표시:</label>
+                            <select id="powerOption">
+                                <option value="show" selected>표시 (기본)</option>
+                                <option value="hide">미표시 (블라인드)</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; gap:10px; align-items: center;">
+                            <label for="angleOption">📐 각도 표시:</label>
+                            <select id="angleOption">
+                                <option value="show" selected>표시 (기본)</option>
+                                <option value="hide">미표시 (블라인드)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="game-options-row" style="margin-top:5px;">
+                        <div style="display: flex; gap:10px; align-items: center;">
+                            <label for="stoneSkinA" style="color:#ef4444;">🔴 A팀 스킨:</label>
+                            <select id="stoneSkinA">
+                                <option value="basic" selected>1. 기본 (화강암)</option>
+                                <option value="gold">2. 럭셔리 순금</option>
+                                <option value="cosmic">3. 신비한 우주</option>
+                                <option value="lava">4. 뜨거운 용암</option>
+                                <option value="emerald">5. 에메랄드 보석</option>
+                                <option value="ocean">6. 깊은 심해</option>
+                                <option value="cherry">7. 핑크빛 벚꽃</option>
+                                <option value="dark">8. 다크매터</option>
+                                <option value="candy">9. 달콤한 솜사탕</option>
+                                <option value="neon">10. 사이버펑크 네온</option>
+                            </select>
+                        </div>
+                        <div style="display: flex; gap:10px; align-items: center;">
+                            <label for="stoneSkinB" style="color:#eab308;">🟡 B팀 스킨:</label>
+                            <select id="stoneSkinB">
+                                <option value="basic" selected>1. 기본 (화강암)</option>
+                                <option value="gold">2. 럭셔리 순금</option>
+                                <option value="cosmic">3. 신비한 우주</option>
+                                <option value="lava">4. 뜨거운 용암</option>
+                                <option value="emerald">5. 에메랄드 보석</option>
+                                <option value="ocean">6. 깊은 심해</option>
+                                <option value="cherry">7. 핑크빛 벚꽃</option>
+                                <option value="dark">8. 다크매터</option>
+                                <option value="candy">9. 달콤한 솜사탕</option>
+                                <option value="neon">10. 사이버펑크 네온</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                
+                <p id="teamSetupError" style="color:red; font-size:14px; font-weight:bold; display:none; margin-top:10px;">⚠️ 중복된 캐릭터가 있습니다! 4명 모두 다르게 선택해주세요.</p>
+                <p style="color:#38bdf8; font-size:13px; font-weight:bold; margin-top:10px;">※ 20초 안에 스톤을 던져주세요. 5라운드 동점시 연장전 진행!</p>
+            </div>
+
+            <div class="char-guide">
+                <div class="guide-item"><div class="guide-icon">👨</div><div class="guide-desc"><h4>아빠 (💪파워 스톤)</h4><p>크기가 2배 커지고 다 밀어냅니다.</p></div></div>
+                <div class="guide-item"><div class="guide-icon">👧</div><div class="guide-desc"><h4>유주 (🧲자석 스톤)</h4><p>하우스 근처에서 중앙으로 꺾입니다.</p></div></div>
+                <div class="guide-item"><div class="guide-icon">👩</div><div class="guide-desc"><h4>엄마 (🎯자리 뺏기)</h4><p>첫 충돌 시 적 스톤을 밀어내고 멈춥니다.</p></div></div>
+                <div class="guide-item"><div class="guide-icon">👦</div><div class="guide-desc"><h4>다온 (👻유령 스톤)</h4><p>방해꾼을 무시하고 통과합니다.</p></div></div>
+                <div class="guide-item"><div class="guide-icon">👵</div><div class="guide-desc"><h4>할머니 (💕손주 사랑)</h4><p>이동 중 주변 스톤을 내 쪽으로 당겨옵니다.</p></div></div>
+                <div class="guide-item"><div class="guide-icon">👴</div><div class="guide-desc"><h4>할아버지 (🎁보따리 선물)</h4><p>멈출 때 내 앞에 선물 상자를 놓아 방어합니다.</p></div></div>
+            </div>
+            
+            <div class="mode-btns">
+                <button class="mode-btn dynamic" onclick="validateAndStartGame(true)">
+                    <span>🌀 당구공 모드 시작</span>
+                    <span style="font-size:13px; font-weight:normal;">장애물이 부딪히면 튕겨나갑니다</span>
+                </button>
+                <button class="mode-btn static" onclick="validateAndStartGame(false)">
+                    <span>🧱 벽 모드 시작</span>
+                    <span style="font-size:13px; font-weight:normal;">장애물이 단단히 고정되어 있습니다</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="resultOverlay" class="overlay-bg">
+        <div class="result-box">
+            <h2 id="resultTitle" class="result-title">라운드 종료!</h2>
+            <div id="resultDesc" class="result-desc">결과 계산 중...</div>
+            <button class="next-btn" onclick="startNextRound()">다음 라운드 가기 🚀</button>
+        </div>
+    </div>
+
+<script>
+    function toggleFullScreen() {
+        let btn = document.getElementById("fullscreenBtn");
+        if (!document.fullscreenElement) {
+            if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+            else if (document.documentElement.webkitRequestFullscreen) document.documentElement.webkitRequestFullscreen();
+            else if (document.documentElement.msRequestFullscreen) document.documentElement.msRequestFullscreen();
+            btn.innerHTML = "🗔 창모드";
+        } else {
+            if (document.exitFullscreen) document.exitFullscreen();
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+            else if (document.msExitFullscreen) document.msExitFullscreen();
+            btn.innerHTML = "📺 전체화면";
+        }
+    }
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const hitSound = new Audio('test1.mp3');   
+    const shootSound = new Audio('test.mp3');  
+    const successSound = new Audio('song.mp3');
+    
+    const bgmList = [
+        'base.mp3', 'base1.mp3', 'base2.mp3', 'base3.mp3', 
+        'base4.mp3', 'base5.mp3', 'base6.mp3', 'base7.mp3', 
+        'base8.mp3', 'base9.mp3', 'base10.mp3', 'base11.mp3'
+    ];
+    let bgMusic = new Audio(bgmList[Math.floor(Math.random() * bgmList.length)]);
+    bgMusic.loop = true;  
+    bgMusic.volume = 0.3; 
+    
+    let isGameStarted = false;
+    let obstaclesMovable = false; 
+    let isAngleHidden = false; 
+    let isPowerHidden = false; 
+    let currentStoneSkinA = 'basic'; 
+    let currentStoneSkinB = 'basic'; 
+    let hasGiantYetiSpawned = false; 
+
+    let HOUSE_X, HOUSE_Y, START_X, STONE_RADIUS, HOUSE_RING_RADIUS;
+    const FRICTION = 0.020; 
+
+    let stones = [];
+    let obstacles = []; 
+    let particles = [];
+    let fireworks = []; 
+    let popups = []; 
+    let scoringStones = []; 
+    
+    let teamARoster = ['아빠', '유주'];
+    let teamBRoster = ['엄마', '다온'];
+    let maxSkillUses = 1;
+
+    let startingTeam = 'A'; 
+    let currentTeam = 'A';
+    let stonesPlayedA = 0, stonesPlayedB = 0, round = 1, scoreA = 0, scoreB = 0;
+    let currentPlayerName = "아빠";
+    
+    let tempScoreA = 0, tempScoreB = 0;
+    let nextRoundStarter = 'A';
+
+    let isMoving = false;
+    let isAiming = false;
+    let isShowingResult = false; 
+    let isSkillActive = false;
+    let extraTurnTeam = null; 
+
+    const timerDisplay = document.getElementById('timerDisplay');
+    let turnTimeLeft = 20;
+    let turnTimerInterval = null;
+
+    const charEmojis = { '아빠': '👨', '유주': '👧', '엄마': '👩', '다온': '👦', '할머니': '👵', '할아버지': '👴' };
+    const originalCharacterSkills = {
+        '아빠': { id: 'power', icon: '💪', name: '파워 스톤', desc: '크기 2배, 엄청난 파워 상승!', usesLeft: 0 },
+        '유주': { id: 'magnet', icon: '🧲', name: '자석 스톤', desc: '하우스 중앙으로 휘어짐!', usesLeft: 0 },
+        '엄마': { id: 'snatch', icon: '🎯', name: '자리 뺏기', desc: '적 스톤을 밀어내고 그 자리에 멈춤!', usesLeft: 0 },
+        '다온': { id: 'ghost', icon: '👻', name: '유령 스톤', desc: '장애물을 통과함!', usesLeft: 0 },
+        '할머니': { id: 'pull', icon: '💕', name: '손주 사랑', desc: '이동 중 주변 스톤을 내 쪽으로 당겨옴!', usesLeft: 0 },
+        '할아버지': { id: 'block', icon: '🎁', name: '보따리 선물', desc: '멈출 때 내 앞에 선물상자를 놓음!', usesLeft: 0 }
+    };
+    
+    let characterSkills = JSON.parse(JSON.stringify(originalCharacterSkills));
+
+    let currentMouseX = 0, currentMouseY = 0;
+    let power = 0, angleDeg = 0;
+    let currentCurl = 'none';
+    let camX = 0, camY = 0, camZoom = 1;
+
+    const powerValueDisplay = document.getElementById('powerValue');
+    const angleValueDisplay = document.getElementById('angleValue');
+    const turnDisplay = document.getElementById('turnDisplay');
+    const curlBtns = document.querySelectorAll('.curl-btn');
+    const skillBtn = document.getElementById('skillBtn');
+    const skillDescDisplay = document.getElementById('skillDescDisplay');
+
+    function applyItemMode() {
+        const mode = document.getElementById('itemMode').value;
+
+        for (let key in characterSkills) {
+            characterSkills[key].id = originalCharacterSkills[key].id;
+            characterSkills[key].icon = originalCharacterSkills[key].icon;
+            characterSkills[key].name = originalCharacterSkills[key].name;
+            characterSkills[key].desc = originalCharacterSkills[key].desc;
+            characterSkills[key].usesLeft = mode === 'no_item' ? 0 : maxSkillUses;
+        }
+
+        if (mode === 'random') {
+            let skillPool = Object.values(originalCharacterSkills);
+            skillPool.sort(() => Math.random() - 0.5);
+            
+            let i = 0;
+            for (let key in characterSkills) {
+                characterSkills[key].id = skillPool[i].id;
+                characterSkills[key].icon = skillPool[i].icon;
+                characterSkills[key].name = skillPool[i].name;
+                characterSkills[key].desc = skillPool[i].desc;
+                i++;
+            }
+        }
+    }
+
+    function resetSkills() {
+        applyItemMode();
+    }
+
+    function validateAndStartGame(isMovable) {
+        const a1 = document.getElementById('teamA1').value;
+        const a2 = document.getElementById('teamA2').value;
+        const b1 = document.getElementById('teamB1').value;
+        const b2 = document.getElementById('teamB2').value;
+        
+        const uniqueChars = new Set([a1, a2, b1, b2]);
+        if (uniqueChars.size !== 4) {
+            document.getElementById('teamSetupError').style.display = 'block';
+            return;
+        }
+        document.getElementById('teamSetupError').style.display = 'none';
+
+        teamARoster = [a1, a2];
+        teamBRoster = [b1, b2];
+        maxSkillUses = parseInt(document.getElementById('skillUseCount').value);
+        isAngleHidden = document.getElementById('angleOption').value === 'hide';
+        isPowerHidden = document.getElementById('powerOption').value === 'hide';
+        
+        currentStoneSkinA = document.getElementById('stoneSkinA').value; 
+        currentStoneSkinB = document.getElementById('stoneSkinB').value; 
+
+        applyItemMode();
+        updateHUDPortraits();
+        startGame(isMovable);
+    }
+
+    function updateHUDPortraits() {
+        const teamAContainer = document.getElementById('teamAContainer');
+        const teamBContainer = document.getElementById('teamBContainer');
+
+        const createPortrait = (charName) => {
+            const skill = characterSkills[charName];
+            return `<div class="char-portrait" id="char-${charName}">${charEmojis[charName]}<div class="char-name">${charName}</div><div class="skill-badge" id="badge-${charName}">${skill.icon}</div></div>`;
+        };
+
+        teamAContainer.innerHTML = teamARoster.map(createPortrait).join('');
+        teamBContainer.innerHTML = teamBRoster.map(createPortrait).join('');
+    }
+
+    function updateStonesIndicator() {
+        const containerA = document.getElementById('stonesIndicatorA');
+        const containerB = document.getElementById('stonesIndicatorB');
+        if(!containerA || !containerB) return;
+
+        let htmlA = '';
+        for(let i=0; i<5; i++) {
+            if(i < 5 - stonesPlayedA) htmlA += '<div class="mini-stone team-a"></div>';
+            else htmlA += '<div class="mini-stone used"></div>';
+        }
+        containerA.innerHTML = htmlA;
+
+        let htmlB = '';
+        for(let i=0; i<5; i++) {
+            if(i < 5 - stonesPlayedB) htmlB += '<div class="mini-stone team-b"></div>';
+            else htmlB += '<div class="mini-stone used"></div>';
+        }
+        containerB.innerHTML = htmlB;
+    }
+
+    function startGame(isMovable) {
+        obstaclesMovable = isMovable;
+        isGameStarted = true;
+        hasGiantYetiSpawned = false; 
+
+        stones = []; obstacles = []; scoringStones = []; 
+        stonesPlayedA = 0; stonesPlayedB = 0; isShowingResult = false;
+        extraTurnTeam = null; 
+
+        if (!document.fullscreenElement) {
+            let elem = document.documentElement;
+            if (elem.requestFullscreen) elem.requestFullscreen();
+            else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
+            else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
+            let btn = document.getElementById("fullscreenBtn");
+            if (btn) btn.innerHTML = "🗔 창모드";
+        }
+
+        document.getElementById('startMenuOverlay').style.display = 'none';
+        resetSkills();
+        spawnObstacle(); 
+        updateTurnDisplay(); 
+        bgMusic.play().catch(e => console.log("BGM 자동 재생 차단됨")); 
+    }
+
+    function startTimer() {
+        clearInterval(turnTimerInterval);
+        turnTimeLeft = 20;
+        timerDisplay.style.display = 'block';
+        timerDisplay.innerText = turnTimeLeft;
+        timerDisplay.classList.remove('warning');
+
+        turnTimerInterval = setInterval(() => {
+            turnTimeLeft--;
+            timerDisplay.innerText = turnTimeLeft;
+            
+            if (turnTimeLeft <= 10) {
+                timerDisplay.classList.add('warning');
+            }
+            
+            if (turnTimeLeft <= 0) {
+                clearInterval(turnTimerInterval);
+                forceSkipTurn();
+            }
+        }, 1000);
+    }
+
+    function stopTimer() {
+        clearInterval(turnTimerInterval);
+        timerDisplay.style.display = 'none';
+        timerDisplay.classList.remove('warning');
+    }
+
+    function forceSkipTurn() {
+        stopTimer(); 
+        popups.push(new PopupText(START_X, HOUSE_Y - 40, '시간 초과!', '#ef4444'));
+        isAiming = false;
+        power = 0; angleDeg = 0;
+        powerValueDisplay.innerText = isPowerHidden ? '?' : '0%'; 
+        angleValueDisplay.innerText = isAngleHidden ? '?' : '0°'; 
+        skillBtn.classList.remove('active-skill');
+        isSkillActive = false; 
+
+        if (extraTurnTeam === currentTeam) {
+            extraTurnTeam = null; 
+        } else {
+            if (currentTeam === 'A') { stonesPlayedA++; currentTeam = 'B'; } 
+            else { stonesPlayedB++; currentTeam = 'A'; }
+        }
+        
+        if (obstacles.length < 8) spawnObstacle();
+
+        if (stonesPlayedA >= 5 && stonesPlayedB >= 5) { 
+            showRoundResult(); 
+        } else { 
+            updateTurnDisplay(); 
+        }
+    }
+
+    function toggleSkill(e) {
+        if(e) { e.preventDefault(); e.stopPropagation(); }
+        if (isMoving || !isGameStarted || characterSkills[currentPlayerName].usesLeft <= 0) return;
+        isSkillActive = !isSkillActive;
+        if (isSkillActive) {
+            skillBtn.classList.add('active-skill');
+            skillBtn.innerText = "⚡ 필살기 장전 완료! (조준하세요)";
+        } else {
+            skillBtn.classList.remove('active-skill');
+            let usesText = characterSkills[currentPlayerName].usesLeft >= 50 ? "무한" : `${characterSkills[currentPlayerName].usesLeft}회 남음`;
+            skillBtn.innerText = `⚡ 필살기 장전 (${usesText})`;
+        }
+    }
+
+    function resizeCanvas() {
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        HOUSE_X = canvas.width * 0.88; HOUSE_Y = canvas.height / 2; START_X = canvas.width * 0.10; 
+        STONE_RADIUS = Math.min(canvas.width, canvas.height) * 0.022; 
+        HOUSE_RING_RADIUS = Math.min(canvas.width, canvas.height) * 0.22; 
+        if(!isMoving && !isShowingResult) { camX = canvas.width / 2; camY = canvas.height / 2; camZoom = 1; }
+    }
+    window.addEventListener('resize', resizeCanvas); resizeCanvas();
+
+    function selectCurl(e, curl) {
+        if(e) e.stopPropagation();
+        currentCurl = curl;
+        curlBtns.forEach(btn => btn.classList.toggle('selected', btn.value === curl));
+    }
+
+    function screenToWorld(screenX, screenY) {
+        return { x: (screenX - canvas.width / 2) / camZoom + camX, y: (screenY - canvas.height / 2) / camZoom + camY };
+    }
+
+    class Obstacle {
+        constructor(x, y, radius, type) {
+            this.x = x; this.y = y; this.radius = radius; this.type = type;
+            this.vx = 0; 
+            
+            if (type === 'patrol-penguin') this.vy = 2.5;
+            else if (type === 'patrol-bear') this.vy = 1.0; 
+            else if (type === 'patrol-seal') this.vy = 4.0; 
+            else this.vy = 0;
+            
+            this.hitCount = 0; 
+            this.hitCooldown = 0; 
+            this.toBeRemoved = false;
+            this.hitFaceTimer = 0; 
+        }
+        update() {
+            if (this.hitCooldown > 0) this.hitCooldown--;
+            if (this.hitFaceTimer > 0) this.hitFaceTimer--; 
+
+            if (['patrol-penguin', 'patrol-bear', 'patrol-seal'].includes(this.type)) {
+                this.y += this.vy;
+                if (this.y < this.radius) { 
+                    this.y = this.radius; 
+                    this.vy = Math.abs(this.vy); 
+                } else if (this.y > canvas.height - this.radius) { 
+                    this.y = canvas.height - this.radius; 
+                    this.vy = -Math.abs(this.vy); 
+                }
+                return; 
+            }
+            if (!obstaclesMovable) return; 
+            this.x += this.vx; this.y += this.vy;
+            let speed = Math.hypot(this.vx, this.vy);
+            
+            if (speed > 0) {
+                speed -= FRICTION; 
+                if (speed < 0.05) { 
+                    speed = 0; 
+                    this.vx = 0; 
+                    this.vy = 0; 
+                } else {
+                    let angle = Math.atan2(this.vy, this.vx);
+                    this.vx = Math.cos(angle) * speed; 
+                    this.vy = Math.sin(angle) * speed;
+                }
+            }
+            if (this.y - this.radius < 0 || this.y + this.radius > canvas.height) {
+                this.y = this.y - this.radius < 0 ? this.radius : canvas.height - this.radius;
+                this.vy *= -0.6;
+                if (Math.abs(this.vy) < 0.1) this.vy = 0; 
+            }
+        }
+        draw() {
+            ctx.save(); ctx.translate(this.x, this.y);
+            
+            if (this.type === 'penguin' || this.type === 'patrol-penguin') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.beginPath(); ctx.ellipse(0, 0, this.radius*0.9, this.radius, 0, 0, Math.PI*2); ctx.fillStyle = '#1e293b'; ctx.fill();
+                ctx.beginPath(); ctx.ellipse(0, this.radius*0.2, this.radius*0.6, this.radius*0.7, 0, 0, Math.PI*2); ctx.fillStyle = '#ffffff'; ctx.fill();
+                ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(-this.radius*0.3, -this.radius*0.4, this.radius*0.2, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(this.radius*0.3, -this.radius*0.4, this.radius*0.2, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(-this.radius*0.3, -this.radius*0.4, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(this.radius*0.3, -this.radius*0.4, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#f59e0b'; ctx.beginPath(); ctx.moveTo(-this.radius*0.2, -this.radius*0.1); ctx.lineTo(this.radius*0.2, -this.radius*0.1); ctx.lineTo(0, this.radius*0.15); ctx.fill();
+                if(this.type === 'patrol-penguin') { ctx.fillStyle = '#ef4444'; ctx.font = `bold ${this.radius}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('!', 0, -this.radius*0.8); }
+            
+            } else if (this.type === 'patrol-bear') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.beginPath(); ctx.arc(-this.radius*0.6, -this.radius*0.6, this.radius*0.35, 0, Math.PI*2); ctx.fillStyle = '#f8fafc'; ctx.fill(); ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2; ctx.stroke();
+                ctx.beginPath(); ctx.arc(this.radius*0.6, -this.radius*0.6, this.radius*0.35, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+                ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI*2); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(-this.radius*0.3, -this.radius*0.1, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(this.radius*0.3, -this.radius*0.1, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.ellipse(0, this.radius*0.3, this.radius*0.4, this.radius*0.3, 0, 0, Math.PI*2); ctx.fillStyle = '#f1f5f9'; ctx.fill();
+                ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(0, this.radius*0.2, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#ef4444'; ctx.font = `bold ${this.radius}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('!', 0, -this.radius*0.8);
+
+            } else if (this.type === 'patrol-seal') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.beginPath(); ctx.ellipse(0, 0, this.radius, this.radius*0.8, 0, 0, Math.PI*2); ctx.fillStyle = '#e2e8f0'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#94a3b8'; ctx.stroke();
+                ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(-this.radius*0.4, -this.radius*0.1, this.radius*0.12, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(this.radius*0.4, -this.radius*0.1, this.radius*0.12, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(0, this.radius*0.2, this.radius*0.08, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(-this.radius*0.2, this.radius*0.2); ctx.lineTo(-this.radius*0.7, this.radius*0.1); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(-this.radius*0.2, this.radius*0.3); ctx.lineTo(-this.radius*0.7, this.radius*0.4); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.radius*0.2, this.radius*0.2); ctx.lineTo(this.radius*0.7, this.radius*0.1); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.radius*0.2, this.radius*0.3); ctx.lineTo(this.radius*0.7, this.radius*0.4); ctx.stroke();
+                ctx.fillStyle = '#ef4444'; ctx.font = `bold ${this.radius}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('!', 0, -this.radius*0.6);
+
+            } else if (this.type === 'snowman') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI*2); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#cbd5e1'; ctx.stroke();
+                let headR = this.radius * 0.75; ctx.beginPath(); ctx.arc(0, -this.radius * 0.6, headR, 0, Math.PI*2); ctx.fillStyle = '#ffffff'; ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.arc(-headR*0.3, -this.radius*0.8, headR*0.15, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(headR*0.3, -this.radius*0.8, headR*0.15, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.moveTo(0, -this.radius*0.6); ctx.lineTo(headR*0.6, -this.radius*0.5); ctx.lineTo(0, -this.radius*0.4); ctx.fill();
+            } else if (this.type === 'tree') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.fillStyle = '#78350f'; ctx.fillRect(-this.radius*0.2, this.radius*0.4, this.radius*0.4, this.radius*0.6);
+                ctx.fillStyle = '#16a34a'; ctx.beginPath(); ctx.moveTo(0, -this.radius); ctx.lineTo(this.radius*0.8, 0); ctx.lineTo(-this.radius*0.8, 0); ctx.fill(); ctx.beginPath(); ctx.moveTo(0, -this.radius*0.4); ctx.lineTo(this.radius*0.9, this.radius*0.6); ctx.lineTo(-this.radius*0.9, this.radius*0.6); ctx.fill();
+                ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(0, -this.radius, this.radius*0.2, 0, Math.PI*2); ctx.fill();
+            } else if (this.type === 'gift') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.fillStyle = '#ef4444'; ctx.fillRect(-this.radius*0.8, -this.radius*0.8, this.radius*1.6, this.radius*1.6);
+                ctx.fillStyle = '#facc15'; ctx.fillRect(-this.radius*0.2, -this.radius*0.8, this.radius*0.4, this.radius*1.6); ctx.fillRect(-this.radius*0.8, -this.radius*0.2, this.radius*1.6, this.radius*0.4);
+            } else if (this.type === 'rock') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.fillStyle = '#64748b'; ctx.beginPath(); ctx.moveTo(-this.radius * 0.8, -this.radius * 0.5); ctx.lineTo(-this.radius * 0.2, -this.radius * 0.9); ctx.lineTo(this.radius * 0.7, -this.radius * 0.6); ctx.lineTo(this.radius * 0.9, this.radius * 0.3); ctx.lineTo(this.radius * 0.3, this.radius * 0.9); ctx.lineTo(-this.radius * 0.6, this.radius * 0.7); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#334155'; ctx.lineWidth = 2; ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(-this.radius * 0.4, -this.radius * 0.2); ctx.lineTo(this.radius * 0.3, 0); ctx.lineTo(this.radius * 0.4, this.radius * 0.4); ctx.strokeStyle = '#475569'; ctx.stroke();
+            
+            } else if (this.type === 'iceblock') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.fillStyle = '#7dd3fc'; ctx.beginPath(); 
+                if(ctx.roundRect) { ctx.roundRect(-this.radius*0.8, -this.radius*0.8, this.radius*1.6, this.radius*1.6, 6); } 
+                else { ctx.rect(-this.radius*0.8, -this.radius*0.8, this.radius*1.6, this.radius*1.6); }
+                ctx.fill(); ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 2; ctx.stroke();
+                ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(-this.radius*0.3, -this.radius*0.4, this.radius*0.15, 0, Math.PI*2); ctx.fill();
+                
+                if (this.hitCount >= 1) {
+                    ctx.beginPath(); ctx.moveTo(-this.radius*0.6, -this.radius*0.5); ctx.lineTo(-this.radius*0.1, 0); ctx.lineTo(this.radius*0.4, -this.radius*0.3);
+                    ctx.moveTo(-this.radius*0.1, 0); ctx.lineTo(this.radius*0.3, this.radius*0.5);
+                    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)'; ctx.lineWidth = 2; ctx.stroke();
+                }
+
+            } else if (this.type === 'star') {
+                ctx.beginPath(); ctx.arc(3, 3, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.fillStyle = '#fef08a'; ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    ctx.lineTo(Math.cos((18+i*72)*Math.PI/180)*this.radius, -Math.sin((18+i*72)*Math.PI/180)*this.radius);
+                    ctx.lineTo(Math.cos((54+i*72)*Math.PI/180)*this.radius*0.4, -Math.sin((54+i*72)*Math.PI/180)*this.radius*0.4);
+                }
+                ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#ca8a04'; ctx.lineWidth = 2; ctx.stroke();
+            
+            } else if (this.type === 'giant-yeti') {
+                ctx.beginPath(); ctx.arc(3, 5, this.radius, 0, Math.PI*2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+                ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI*2); ctx.fillStyle = '#f1f5f9'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#94a3b8'; ctx.stroke();
+                ctx.beginPath(); ctx.ellipse(0, -this.radius*0.1, this.radius*0.6, this.radius*0.45, 0, 0, Math.PI*2); ctx.fillStyle = '#bae6fd'; ctx.fill();
+                
+                if (this.hitFaceTimer > 0) {
+                    ctx.fillStyle = '#0f172a';
+                    ctx.font = `bold ${this.radius*0.3}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText('>', -this.radius*0.25, -this.radius*0.15);
+                    ctx.fillText('<', this.radius*0.25, -this.radius*0.15);
+                    
+                    ctx.fillStyle = 'rgba(239, 68, 68, 0.6)';
+                    ctx.beginPath(); ctx.arc(-this.radius*0.4, -this.radius*0.05, this.radius*0.15, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(this.radius*0.4, -this.radius*0.05, this.radius*0.15, 0, Math.PI*2); ctx.fill();
+                    
+                    ctx.fillStyle = '#0f172a';
+                    ctx.beginPath(); ctx.arc(0, this.radius*0.15, this.radius*0.15, 0, Math.PI*2); ctx.fill();
+                } else {
+                    ctx.fillStyle = '#0f172a'; 
+                    ctx.beginPath(); ctx.arc(-this.radius*0.25, -this.radius*0.15, this.radius*0.08, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(this.radius*0.25, -this.radius*0.15, this.radius*0.08, 0, Math.PI*2); ctx.fill();
+                    
+                    ctx.fillStyle = 'rgba(239, 68, 68, 0.3)';
+                    ctx.beginPath(); ctx.arc(-this.radius*0.4, -this.radius*0.05, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(this.radius*0.4, -this.radius*0.05, this.radius*0.1, 0, Math.PI*2); ctx.fill();
+                    
+                    ctx.fillStyle = '#ffffff'; 
+                    ctx.beginPath(); ctx.moveTo(-this.radius*0.15, this.radius*0.1); ctx.lineTo(-this.radius*0.05, this.radius*0.25); ctx.lineTo(0, this.radius*0.1); ctx.fill();
+                    ctx.beginPath(); ctx.moveTo(this.radius*0.15, this.radius*0.1); ctx.lineTo(this.radius*0.05, this.radius*0.25); ctx.lineTo(0, this.radius*0.1); ctx.fill();
+                }
+            }
+            ctx.restore();
+        }
+    }
+
+    function spawnObstacle() {
+        const minX = START_X + canvas.width * 0.15; const maxX = HOUSE_X - HOUSE_RING_RADIUS * 1.2; 
+        const minY = STONE_RADIUS * 3; const maxY = canvas.height - STONE_RADIUS * 3;
+        
+        let isGiant = !hasGiantYetiSpawned && Math.random() < 0.2; 
+        let selectedType;
+        let currentRadius;
+        
+        if (isGiant) {
+            selectedType = 'giant-yeti';
+            currentRadius = STONE_RADIUS * 2.8; 
+            hasGiantYetiSpawned = true; 
+        } else {
+            const patrolTypes = ['patrol-penguin', 'patrol-bear', 'patrol-seal'];
+            const staticTypes = ['snowman', 'penguin', 'tree', 'gift', 'rock', 'iceblock', 'star'];
+            selectedType = Math.random() < 0.25 ? patrolTypes[Math.floor(Math.random() * patrolTypes.length)] : staticTypes[Math.floor(Math.random() * staticTypes.length)];
+            currentRadius = selectedType === 'tree' ? STONE_RADIUS * 0.75 : STONE_RADIUS * 1.3;
+        }
+
+        let x, y, isSafe = false, attempts = 0;
+        while (!isSafe && attempts < 50) {
+            x = minX + Math.random() * (maxX - minX); y = minY + Math.random() * (maxY - minY); isSafe = true;
+            for (let s of stones) if (Math.hypot(s.x - x, s.y - y) < STONE_RADIUS + currentRadius + 10) { isSafe = false; break; }
+            if (isSafe) for (let obs of obstacles) if (Math.hypot(obs.x - x, obs.y - y) < obs.radius + currentRadius + 10) { isSafe = false; break; }
+            attempts++;
+        }
+        if (!isSafe) return;
+
+        obstacles.push(new Obstacle(x, y, currentRadius, selectedType));
+        let popupMsg = selectedType === 'penguin' ? '🐧펭귄 난입!' : 
+                      (selectedType === 'patrol-penguin' ? '🚨순찰 펭귄!' : 
+                      (selectedType === 'patrol-bear' ? '🚨순찰 백곰!' :
+                      (selectedType === 'patrol-seal' ? '🚨순찰 물범!' :
+                      (selectedType === 'tree' ? '🎄트리 조심!' : 
+                      (selectedType === 'gift' ? '🎁선물 상자!' : 
+                      (selectedType === 'rock' ? '🪨바위 등장!' :
+                      (selectedType === 'iceblock' ? '🧊얼음 조각!' :
+                      (selectedType === 'star' ? '⭐별님 등장!' : 
+                      (selectedType === 'giant-yeti' ? '❄️거대 설인 등장!' : '⛄방해꾼 등장!')))))))));
+        popups.push(new PopupText(x, y - 40, popupMsg, '#ef4444'));
+    }
+
+    class Particle {
+        constructor(x, y, color) { this.x = x; this.y = y; this.vx = (Math.random() - 0.5) * 8; this.vy = (Math.random() - 0.5) * 8; this.life = 1.0; this.color = color; this.size = Math.random() * 5 + 3; }
+        update() { this.x += this.vx; this.y += this.vy; this.life -= 0.03; }
+        draw() { ctx.globalAlpha = Math.max(0, this.life); ctx.fillStyle = this.color; ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1.0; }
+    }
+
+    class FireworkParticle {
+        constructor(x, y, color, angle, speed) { this.x = x; this.y = y; this.vx = Math.cos(angle) * speed; this.vy = Math.sin(angle) * speed; this.gravity = 0.08; this.friction = 0.98; this.life = 1.0; this.color = color; this.size = Math.random() * 4 + 2; }
+        update() { this.vx *= this.friction; this.vy *= this.friction; this.vy += this.gravity; this.x += this.vx; this.y += this.vy; this.life -= 0.015; }
+        draw() { ctx.globalAlpha = Math.max(0, this.life); ctx.fillStyle = this.color; ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 10; ctx.shadowColor = this.color; ctx.globalAlpha = 1.0; ctx.shadowBlur = 0; }
+    }
+
+    function createFirework(x, y, intensity) {
+        const particleCount = 30 + intensity * 20; const colors = ['#f87171', '#fbbf24', '#34d399', '#60a5fa', '#c084fc', '#ffffff'];
+        for (let i = 0; i < particleCount; i++) fireworks.push(new FireworkParticle(x, y, colors[Math.floor(Math.random() * colors.length)], Math.random() * Math.PI * 2, (Math.random() * 8 + 4) * (0.8 + intensity * 0.4)));
+    }
+
+    class PopupText {
+        constructor(x, y, text, color) { this.x = x; this.y = y; this.text = text; this.life = 1.0; this.color = color; this.vy = -0.6; this.scale = 0.5; }
+        update() { this.y += this.vy; this.life -= 0.005; if(this.scale < 1.5) this.scale += 0.05; }
+        draw() { ctx.save(); ctx.globalAlpha = Math.max(0, this.life); ctx.translate(this.x, this.y); ctx.scale(this.scale, this.scale); ctx.font = "900 28px 'Noto Sans KR'"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 5; ctx.strokeStyle = "#1e293b"; ctx.strokeText(this.text, 0, 0); ctx.fillStyle = this.color; ctx.fillText(this.text, 0, 0); ctx.restore(); }
+    }
+
+    function drawRealStone(x, y, team, radius, skill) {
+        ctx.save();
+        if (skill === 'ghost') ctx.globalAlpha = 0.6;
+        ctx.beginPath(); ctx.arc(x + 3, y + 3, radius, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.fill();
+        
+        let grad = ctx.createRadialGradient(x, y - radius*0.3, radius*0.2, x, y, radius);
+        if (skill === 'power') { 
+            grad.addColorStop(0, team === 'A' ? '#ef4444' : '#eab308'); grad.addColorStop(1, '#1e293b'); 
+        } else if (skill === 'snatch') {
+            grad.addColorStop(0, '#ec4899'); grad.addColorStop(1, '#831843'); 
+        } else if (skill === 'pull') {
+            grad.addColorStop(0, '#f472b6'); grad.addColorStop(1, '#831843'); 
+        } else if (skill === 'block') {
+            grad.addColorStop(0, '#34d399'); grad.addColorStop(1, '#064e3b'); 
+        } else { 
+            let teamSkin = team === 'A' ? currentStoneSkinA : currentStoneSkinB;
+            if (teamSkin === 'gold') { grad.addColorStop(0, '#fef08a'); grad.addColorStop(1, '#a16207'); }
+            else if (teamSkin === 'cosmic') { grad.addColorStop(0, '#c084fc'); grad.addColorStop(1, '#312e81'); }
+            else if (teamSkin === 'lava') { grad.addColorStop(0, '#fb923c'); grad.addColorStop(1, '#7f1d1d'); }
+            else if (teamSkin === 'emerald') { grad.addColorStop(0, '#6ee7b7'); grad.addColorStop(1, '#064e3b'); }
+            else if (teamSkin === 'ocean') { grad.addColorStop(0, '#7dd3fc'); grad.addColorStop(1, '#0c4a6e'); }
+            else if (teamSkin === 'cherry') { grad.addColorStop(0, '#fbcfe8'); grad.addColorStop(1, '#9d174d'); }
+            else if (teamSkin === 'dark') { grad.addColorStop(0, '#64748b'); grad.addColorStop(1, '#000000'); }
+            else if (teamSkin === 'candy') { grad.addColorStop(0, '#fde047'); grad.addColorStop(1, '#db2777'); }
+            else if (teamSkin === 'neon') { grad.addColorStop(0, '#22d3ee'); grad.addColorStop(1, '#4c1d95'); }
+            else { grad.addColorStop(0, '#9ca3af'); grad.addColorStop(1, '#4b5563'); } 
+        }
+        
+        ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fillStyle = grad; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#374151'; ctx.stroke();
+        ctx.beginPath(); ctx.arc(x - radius*0.3, y - radius*0.3, radius*0.4, 0, Math.PI*2); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fill();
+        ctx.beginPath(); ctx.arc(x, y, radius * 0.45, 0, Math.PI * 2); ctx.fillStyle = '#f8fafc'; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = '#cbd5e1'; ctx.stroke();
+        let handleColor = team === 'A' ? '#cc0000' : '#eab308';
+        ctx.beginPath(); ctx.moveTo(x - radius * 0.25, y + radius * 0.1); ctx.bezierCurveTo(x - radius * 0.2, y - radius * 0.6, x + radius * 0.4, y - radius * 0.6, x + radius * 0.35, y + radius * 0.1); ctx.lineCap = 'round'; ctx.lineWidth = Math.max(radius * 0.25, 2); ctx.strokeStyle = handleColor; ctx.stroke();
+        
+        ctx.restore();
+    }
+
+    class Stone {
+        constructor(x, y, vx, vy, team, curl, skill) {
+            this.x = x; this.y = y; this.vx = vx; this.vy = vy; this.team = team; this.curl = curl; this.active = true; this.skill = skill; 
+            this.radius = skill === 'power' ? STONE_RADIUS * 2.0 : STONE_RADIUS; 
+            this.mass = skill === 'power' ? 4.0 : 1.0;
+            this.hasSnatched = false; 
+            this.hasDroppedGift = false;
+            this.hasCelebrated = false;
+            this.isSkillActivePhase = true; 
+            this.path = [{x: this.x, y: this.y}];
+        }
+        update() {
+            let lastPos = this.path[this.path.length - 1];
+            if (Math.hypot(this.x - lastPos.x, this.y - lastPos.y) > 5) this.path.push({x: this.x, y: this.y});
+            if (!this.active) return;
+            this.x += this.vx; this.y += this.vy;
+            let speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+            let distToHouse = Math.hypot(this.x - HOUSE_X, this.y - HOUSE_Y);
+
+            if (this.skill === 'magnet' && this.isSkillActivePhase && speed > 0.1 && speed < 4.0 && distToHouse < HOUSE_RING_RADIUS * 1.5) {
+                let dx = HOUSE_X - this.x; let dy = HOUSE_Y - this.y;
+                this.vx += (dx / distToHouse) * 0.12; 
+                this.vy += (dy / distToHouse) * 0.12;
+                if(Math.random() < 0.3) particles.push(new Particle(this.x, this.y, '#f472b6')); 
+            }
+
+            if (this.skill === 'pull' && this.isSkillActivePhase && speed > 0.1) {
+                stones.forEach(other => {
+                    if (other !== this) {
+                        let dx = this.x - other.x;
+                        let dy = this.y - other.y;
+                        let dist = Math.hypot(dx, dy);
+                        
+                        if (dist > (this.radius + other.radius + 30) && dist < HOUSE_RING_RADIUS * 1.2) {
+                            other.vx += (dx / dist) * 0.06;
+                            other.vy += (dy / dist) * 0.06;
+                            other.active = true; 
+                            if (Math.random() < 0.05) particles.push(new Particle(other.x, other.y, '#f472b6'));
+                        }
+                    }
+                });
+            }
+
+            if (speed > 0.5) {
+                let angle = Math.atan2(this.vy, this.vx);
+                if (this.curl === 'left') angle -= 0.003; if (this.curl === 'right') angle += 0.003;
+                this.vx = Math.cos(angle) * speed; this.vy = Math.sin(angle) * speed;
+            }
+            
+            if (speed > 0) {
+                speed -= FRICTION; 
+                if (speed < 0.05) { 
+                    speed = 0; 
+                    this.vx = 0; 
+                    this.vy = 0; 
+                } else {
+                    let angle = Math.atan2(this.vy, this.vx);
+                    this.vx = Math.cos(angle) * speed; 
+                    this.vy = Math.sin(angle) * speed;
+                }
+            }
+
+            if (speed > 0.5 && distToHouse <= HOUSE_RING_RADIUS) {
+                if (Math.random() < 0.2) { 
+                    const trailColors = ['#fef08a', '#ffffff', '#93c5fd'];
+                    let p = new Particle(this.x, this.y, trailColors[Math.floor(Math.random()*3)]); p.vx *= 0.2; p.vy *= 0.2; particles.push(p);
+                }
+            }
+
+            if (speed === 0) {
+                this.active = false;
+                this.isSkillActivePhase = false; 
+                
+                if (this.skill === 'block' && !this.hasDroppedGift) {
+                    this.hasDroppedGift = true;
+                    let obsX = this.x - STONE_RADIUS * 2.5; 
+                    let obsY = this.y;
+                    obstacles.push(new Obstacle(obsX, obsY, STONE_RADIUS * 1.3, 'gift'));
+                    popups.push(new PopupText(obsX, obsY - 40, '🎁선물 방어!', '#34d399'));
+                    for(let k=0; k<15; k++) particles.push(new Particle(obsX, obsY, '#34d399'));
+                }
+
+                if (!this.hasCelebrated && distToHouse <= HOUSE_RING_RADIUS + STONE_RADIUS) {
+                    this.hasCelebrated = true;
+                    let centerRatio = 1 - (distToHouse / (HOUSE_RING_RADIUS + STONE_RADIUS));
+                    let intensity = Math.max(0, centerRatio); createFirework(this.x, this.y, intensity);
+                    let successClone = successSound.cloneNode(); successClone.volume = 0.8; successClone.play().catch(e => {});
+                    const centers = ['✨정중앙!✨', '🎯빙고!🎯', '🔥명사수!🔥']; const goods = ['⭐최고!⭐', '💖나이스!💖', '👍멋져!👍'];
+                    let txt = intensity > 0.8 ? centers[Math.floor(Math.random() * centers.length)] : goods[Math.floor(Math.random() * goods.length)];
+                    popups.push(new PopupText(this.x, this.y - 60, txt, '#facc15'));
+                }
+            }
+
+            if (this.y - this.radius < 0 || this.y + this.radius > canvas.height) {
+                this.y = this.y - this.radius < 0 ? this.radius : canvas.height - this.radius;
+                this.path.push({x: this.x, y: this.y}); this.vy *= -0.6; 
+                if (Math.abs(this.vy) < 0.1) this.vy = 0; 
+                let bounceSound = hitSound.cloneNode(); bounceSound.volume = 0.3; bounceSound.play().catch(e=>{});
+                for(let k=0; k<8; k++) particles.push(new Particle(this.x, this.y, '#38bdf8'));
+            }
+        }
+        draw() { drawRealStone(this.x, this.y, this.team, this.radius, this.skill); }
+    }
+
+    function drawRink() {
+        ctx.beginPath(); ctx.moveTo(0, HOUSE_Y); ctx.lineTo(canvas.width * 1.5, HOUSE_Y); ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2; ctx.stroke();
+        let hogLineX = HOUSE_X - HOUSE_RING_RADIUS * 2.2; ctx.beginPath(); ctx.moveTo(hogLineX, 0); ctx.lineTo(hogLineX, canvas.height); ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(HOUSE_X, 0); ctx.lineTo(HOUSE_X, canvas.height); ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2; ctx.stroke();
+        let backLineX = HOUSE_X + HOUSE_RING_RADIUS + STONE_RADIUS * 1.5; ctx.beginPath(); ctx.moveTo(backLineX, 0); ctx.lineTo(backLineX, canvas.height); ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2; ctx.stroke();
+        const rings = [ { radius: HOUSE_RING_RADIUS, color: '#0066cc' }, { radius: HOUSE_RING_RADIUS * 0.66, color: '#ffffff' }, { radius: HOUSE_RING_RADIUS * 0.33, color: '#cc0000' }, { radius: HOUSE_RING_RADIUS * 0.1, color: '#ffffff' } ];
+        rings.forEach(ring => { ctx.beginPath(); ctx.arc(HOUSE_X, HOUSE_Y, ring.radius, 0, Math.PI * 2); ctx.fillStyle = ring.color; ctx.fill(); ctx.strokeStyle = 'rgba(0, 0, 0, 0.1)'; ctx.stroke(); });
+        ctx.beginPath(); ctx.moveTo(START_X - STONE_RADIUS, HOUSE_Y - STONE_RADIUS * 2); ctx.lineTo(START_X - STONE_RADIUS, HOUSE_Y + STONE_RADIUS * 2); ctx.strokeStyle = '#334155'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.stroke();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.6)'; ctx.fillRect(0, 0, canvas.width * 1.5, STONE_RADIUS); ctx.fillRect(0, canvas.height - STONE_RADIUS, canvas.width * 1.5, STONE_RADIUS);
+        ctx.beginPath(); ctx.moveTo(0, STONE_RADIUS); ctx.lineTo(canvas.width * 1.5, STONE_RADIUS); ctx.moveTo(0, canvas.height - STONE_RADIUS); ctx.lineTo(canvas.width * 1.5, canvas.height - STONE_RADIUS); ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3; ctx.stroke();
+    }
+
+    function checkCollisions() {
+        for (let i = 0; i < stones.length; i++) {
+            for (let j = i + 1; j < stones.length; j++) {
+                let s1 = stones[i], s2 = stones[j];
+                let dx = s2.x - s1.x, dy = s2.y - s1.y; 
+                if (dx === 0 && dy === 0) { dx = 0.1; dy = 0.1; } 
+                let dist = Math.hypot(dx, dy); let minDist = s1.radius + s2.radius;
+                
+                if (dist < minDist) {
+                    let overlap = minDist - dist; let nx = dx / dist, ny = dy / dist;
+                    s1.x -= nx * overlap / 2; s2.x += nx * overlap / 2;
+
+                    let s1Snatch = (s1.skill === 'snatch' && !s1.hasSnatched && s1.team !== s2.team && Math.hypot(s1.vx, s1.vy) > 0.5);
+                    let s2Snatch = (s2.skill === 'snatch' && !s2.hasSnatched && s2.team !== s1.team && Math.hypot(s2.vx, s2.vy) > 0.5);
+
+                    if (s1Snatch) {
+                        s1.hasSnatched = true; s1.vx = 0; s1.vy = 0; s1.active = false;
+                        s2.vx += nx * 5; s2.vy += ny * 5; s2.active = true;
+                        popups.push(new PopupText(s1.x, s1.y - 40, '🎯 자리 뺏기!', '#ec4899'));
+                        for(let k=0; k<15; k++) particles.push(new Particle(s1.x, s1.y, '#ec4899'));
+                        let soundClone = hitSound.cloneNode(); soundClone.volume = 1.0; soundClone.play().catch(e => {});
+                    } else if (s2Snatch) {
+                        s2.hasSnatched = true; s2.vx = 0; s2.vy = 0; s2.active = false;
+                        s1.vx -= nx * 5; s1.vy -= ny * 5; s1.active = true;
+                        popups.push(new PopupText(s2.x, s2.y - 40, '🎯 자리 뺏기!', '#ec4899'));
+                        for(let k=0; k<15; k++) particles.push(new Particle(s2.x, s2.y, '#ec4899'));
+                        let soundClone = hitSound.cloneNode(); soundClone.volume = 1.0; soundClone.play().catch(e => {});
+                    } else {
+                        let kx = s1.vx - s2.vx, ky = s1.vy - s2.vy; let p = (nx * kx + ny * ky) * 1.8 / (s1.mass + s2.mass); 
+                        if (p > 0) {
+                            s1.vx -= p * s2.mass * nx; s1.vy -= p * s2.mass * ny; s1.active = true;
+                            s2.vx += p * s1.mass * nx; s2.vy += p * s1.mass * ny; s2.active = true;
+                            if (p > 1.0) { 
+                                let soundClone = hitSound.cloneNode(); soundClone.volume = Math.min(1, p / 4); soundClone.play().catch(e => {});
+                                let midX = (s1.x + s2.x) / 2, midY = (s1.y + s2.y) / 2;
+                                for(let k=0; k<10; k++) { particles.push(new Particle(midX, midY, '#fde047')); particles.push(new Particle(midX, midY, '#ffffff')); }
+                                const comicTexts = ['쾅!', '앗!', '슈웅~', '퍽!']; popups.push(new PopupText(midX, midY - 20, comicTexts[Math.floor(Math.random() * comicTexts.length)], '#facc15'));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        for (let i = 0; i < stones.length; i++) {
+            let s = stones[i]; if (s.skill === 'ghost') continue; 
+            for (let j = 0; j < obstacles.length; j++) {
+                let obs = obstacles[j]; 
+                if (obs.toBeRemoved) continue;
+
+                let dx = obs.x - s.x, dy = obs.y - s.y; 
+                if (dx === 0 && dy === 0) { dx = 0.1; dy = 0.1; } 
+                let dist = Math.hypot(dx, dy); let minDist = s.radius + obs.radius;
+                
+                if (dist < minDist) {
+                    obs.hitFaceTimer = 60; 
+
+                    let overlap = minDist - dist; let nx = dx / dist, ny = dy / dist; let kx = s.vx - obs.vx, ky = s.vy - obs.vy; 
+                    let relativeSpeed = Math.hypot(kx, ky);
+
+                    if (obs.type === 'snowman') {
+                        s.x -= nx * overlap; 
+                        s.y -= ny * overlap; 
+                        s.vx = 0; s.vy = 0; s.active = false;
+                        if (relativeSpeed > 0.5) {
+                            popups.push(new PopupText(obs.x, obs.y - 40, '찰싹!', '#ffffff'));
+                            let soundClone = hitSound.cloneNode(); soundClone.volume = Math.min(1, relativeSpeed/4); soundClone.play().catch(e=>{});
+                            for(let k=0; k<10; k++) particles.push(new Particle(obs.x, obs.y, '#ffffff'));
+                        }
+                        continue; 
+                    }
+
+                    if (obs.type === 'gift' && relativeSpeed > 0.5) {
+                        obs.toBeRemoved = true;
+                        hitSound.cloneNode().play().catch(e=>{});
+                        
+                        let effect = Math.floor(Math.random() * 6); 
+                        const mode = document.getElementById('itemMode').value;
+                        
+                        if (mode === 'no_item' && effect === 0) {
+                            effect = 5;
+                        }
+                        
+                        if (effect === 0) { 
+                            let roster = s.team === 'A' ? teamARoster : teamBRoster;
+                            characterSkills[roster[0]].usesLeft++;
+                            characterSkills[roster[1]].usesLeft++;
+                            popups.push(new PopupText(obs.x, obs.y - 40, '🎁스킬 충전!', '#34d399'));
+                            for(let k=0; k<20; k++) particles.push(new Particle(obs.x, obs.y, '#34d399'));
+                            if (s.team === currentTeam && !isSkillActive) {
+                                let usesText = characterSkills[currentPlayerName].usesLeft >= 50 ? "무한" : `${characterSkills[currentPlayerName].usesLeft}회 남음`;
+                                skillBtn.innerText = `⚡ 필살기 장전 (${usesText})`;
+                                skillBtn.disabled = false; skillBtn.style.opacity = 1.0;
+                            }
+                        } 
+                        else if (effect === 1) { 
+                            popups.push(new PopupText(obs.x, obs.y - 40, '💣폭탄 펑!', '#ef4444'));
+                            createFirework(obs.x, obs.y, 1.5);
+                            stones.forEach(other => {
+                                let d = Math.hypot(other.x - obs.x, other.y - obs.y);
+                                if (d < 200) {
+                                    let force = (200 - d) * 0.05;
+                                    other.vx += ((other.x - obs.x) / d) * force;
+                                    other.vy += ((other.y - obs.y) / d) * force;
+                                    other.active = true;
+                                }
+                            });
+                            s.vx = -s.vx * 0.5; s.vy = -s.vy * 0.5; 
+                        }
+                        else if (effect === 2) { 
+                            popups.push(new PopupText(obs.x, obs.y - 40, '🎰스톤 복제!', '#facc15'));
+                            let speed = Math.hypot(s.vx, s.vy);
+                            let baseAngle = Math.atan2(s.vy, s.vx);
+                            let s1 = new Stone(s.x, s.y, Math.cos(baseAngle + 0.4) * speed, Math.sin(baseAngle + 0.4) * speed, s.team, s.curl, s.skill);
+                            let s2 = new Stone(s.x, s.y, Math.cos(baseAngle - 0.4) * speed, Math.sin(baseAngle - 0.4) * speed, s.team, s.curl, s.skill);
+                            s1.radius = s.radius; s1.mass = s.mass; s2.radius = s.radius; s2.mass = s.mass;
+                            stones.push(s1, s2);
+                            for(let k=0; k<20; k++) particles.push(new Particle(obs.x, obs.y, '#facc15'));
+                        }
+                        else if (effect === 3) { 
+                            popups.push(new PopupText(obs.x, obs.y - 40, '🌀텔레포트!', '#a855f7'));
+                            for(let k=0; k<20; k++) particles.push(new Particle(s.x, s.y, '#a855f7'));
+                            s.x = HOUSE_X + (Math.random() - 0.5) * HOUSE_RING_RADIUS * 1.5;
+                            s.y = HOUSE_Y + (Math.random() - 0.5) * HOUSE_RING_RADIUS * 1.5;
+                            s.vx = (Math.random() - 0.5) * 2; s.vy = (Math.random() - 0.5) * 2;
+                            for(let k=0; k<20; k++) particles.push(new Particle(s.x, s.y, '#a855f7'));
+                        }
+                        else if (effect === 4) { 
+                            popups.push(new PopupText(obs.x, obs.y - 40, '🍄거대화!', '#ec4899'));
+                            s.radius = STONE_RADIUS * 2.5; 
+                            s.mass = 5.0;
+                            for(let k=0; k<30; k++) particles.push(new Particle(obs.x, obs.y, '#ec4899'));
+                        }
+                        else if (effect === 5) { 
+                            popups.push(new PopupText(obs.x, obs.y - 40, '🎁스톤 +1!', '#38bdf8'));
+                            for(let k=0; k<20; k++) particles.push(new Particle(obs.x, obs.y, '#38bdf8'));
+                            extraTurnTeam = currentTeam; 
+                        }
+                        continue; 
+                    }
+
+                    let obsMass = 1;
+                    if (obs.type === 'rock') obsMass = 15;
+                    else if (obs.type === 'iceblock') obsMass = 5; 
+                    else if (obs.type === 'giant-yeti') obsMass = 30; 
+
+                    let p = (nx * kx + ny * ky) * 1.6 / (s.mass + obsMass); 
+                    
+                    let bounceScale = 1.0;
+                    if (obs.type === 'rock') bounceScale = 0.3; 
+                    if (obs.type === 'iceblock') bounceScale = 0.5; 
+                    if (obs.type === 'giant-yeti') bounceScale = 0.4; 
+
+                    let isPatrol = ['patrol-penguin', 'patrol-bear', 'patrol-seal'].includes(obs.type);
+                    
+                    let canMove = (obstaclesMovable && !isPatrol) || obs.type === 'rock' || obs.type === 'iceblock' || obs.type === 'giant-yeti';
+                    
+                    if (canMove) {
+                        let oRatio = 0.5;
+                        if (obs.type === 'rock') oRatio = 0.05;
+                        else if (obs.type === 'iceblock') oRatio = 0.15; 
+                        else if (obs.type === 'giant-yeti') oRatio = 0.02; 
+
+                        let sRatio = 1 - oRatio;
+                        s.x -= nx * overlap * sRatio; 
+                        obs.x += nx * overlap * oRatio;
+                        if (p > 0) { 
+                            s.vx -= p * obsMass * nx * bounceScale; 
+                            s.vy -= p * obsMass * ny * bounceScale; 
+                            let obsSpeedScale = obs.type === 'iceblock' ? 0.3 : 1; 
+                            obs.vx += p * s.mass * nx * obsSpeedScale; 
+                            obs.vy += p * s.mass * ny * obsSpeedScale; 
+                            s.active = true; 
+                        }
+                    } else {
+                        s.x -= nx * overlap; 
+                        if (p > 0) { 
+                            s.vx -= p * 2 * nx * 0.7 * bounceScale; 
+                            s.vy -= p * 2 * ny * 0.7 * bounceScale; 
+                        } 
+                    }
+                    
+                    if (relativeSpeed > 0.5 && obs.hitCooldown <= 0) {
+                        obs.hitCooldown = 10;
+                        
+                        if (obs.type === 'iceblock') {
+                            obs.hitCount = (obs.hitCount || 0) + 1;
+                            if (obs.hitCount >= 2) {
+                                obs.toBeRemoved = true; 
+                                popups.push(new PopupText(obs.x, obs.y - 40, '와장창!', '#7dd3fc'));
+                                for(let k=0; k<20; k++) particles.push(new Particle(obs.x, obs.y, '#7dd3fc'));
+                            } else {
+                                popups.push(new PopupText(obs.x, obs.y - 40, '쩍!', '#7dd3fc')); 
+                                for(let k=0; k<10; k++) particles.push(new Particle(obs.x, obs.y, '#ffffff'));
+                            }
+                            hitSound.cloneNode().play().catch(e=>{});
+
+                        } else if (obs.type === 'star') {
+                            popups.push(new PopupText(obs.x, obs.y - 40, '⭐별빛샤워!', '#fef08a'));
+                            for(let k=0; k<80; k++) {
+                                let starX = s.x + (Math.random() - 0.5) * 1000;
+                                let starY = s.y - 400 - Math.random() * 800; 
+                                let st = new Particle(starX, starY, ['#fef08a', '#fde047', '#ffffff'][Math.floor(Math.random()*3)]);
+                                st.vy = Math.random() * 3 + 2; 
+                                st.vx = (Math.random() - 0.5) * 1.5;
+                                st.life = Math.random() * 4.0 + 3.0; 
+                                st.size = Math.random() * 6 + 4;
+                                particles.push(st);
+                            }
+                            hitSound.cloneNode().play().catch(e=>{});
+                        } else {
+                            let soundClone = hitSound.cloneNode(); soundClone.volume = Math.min(1, relativeSpeed / 4); soundClone.play().catch(e=>{});
+                            for(let k=0; k<10; k++) particles.push(new Particle(obs.x - nx*obs.radius, obs.y - ny*obs.radius, '#ffffff'));
+                            const obsTexts = ['띠용~!', '팅!', '어이쿠!']; 
+                            popups.push(new PopupText(obs.x, obs.y - 40, obsTexts[Math.floor(Math.random()*obsTexts.length)], '#38bdf8'));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    function update() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        let targetCamX = canvas.width / 2; let targetCamY = canvas.height / 2; let targetCamZoom = 1; let movingCount = 0; let activeX = 0, activeY = 0;
+
+        if (isShowingResult) {
+            targetCamZoom = 1.25; targetCamX = HOUSE_X - (canvas.width * 0.2) / targetCamZoom; targetCamY = HOUSE_Y;
+        } else {
+            stones.forEach(stone => { if (stone.active) { movingCount++; activeX += stone.x; activeY += stone.y; } });
+            if (obstaclesMovable) { 
+                obstacles.forEach(obs => { 
+                    let isPatrol = ['patrol-penguin', 'patrol-bear', 'patrol-seal'].includes(obs.type);
+                    if (!isPatrol && (Math.abs(obs.vx) > 0.1 || Math.abs(obs.vy) > 0.1)) { 
+                        movingCount++; activeX += obs.x; activeY += obs.y; 
+                    } 
+                }); 
+            }
+            if (isMoving && movingCount > 0) { targetCamZoom = 1.8; targetCamX = activeX / movingCount; targetCamY = activeY / movingCount; if (targetCamX < canvas.width / 2 / targetCamZoom) targetCamX = canvas.width / 2 / targetCamZoom; }
+        }
+
+        camX += (targetCamX - camX) * 0.05; camY += (targetCamY - camY) * 0.05; camZoom += (targetCamZoom - camZoom) * 0.05;
+
+        if (Math.abs(targetCamX - camX) < 0.5) camX = targetCamX;
+        if (Math.abs(targetCamY - camY) < 0.5) camY = targetCamY;
+        if (Math.abs(targetCamZoom - camZoom) < 0.005) camZoom = targetCamZoom;
+
+        ctx.save(); ctx.translate(canvas.width / 2, canvas.height / 2); ctx.scale(camZoom, camZoom); ctx.translate(-camX, -camY);
+
+        drawRink(); 
+        
+        obstacles = obstacles.filter(obs => !obs.toBeRemoved);
+        obstacles.forEach(obs => { if(!isShowingResult) obs.update(); obs.draw(); });
+
+        if (isShowingResult) {
+            stones.forEach(stone => {
+                if (stone.path.length > 1) {
+                    ctx.beginPath(); ctx.moveTo(stone.path[0].x, stone.path[0].y);
+                    for (let i = 1; i < stone.path.length; i++) { ctx.lineTo(stone.path[i].x, stone.path[i].y); }
+                    ctx.strokeStyle = stone.team === 'A' ? 'rgba(255, 60, 60, 1)' : 'rgba(255, 220, 0, 1)';
+                    ctx.lineWidth = 8 / camZoom; ctx.setLineDash([15 / camZoom, 15 / camZoom]); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+                    ctx.shadowColor = stone.team === 'A' ? 'rgba(255, 0, 0, 0.8)' : 'rgba(250, 204, 21, 0.8)'; ctx.shadowBlur = 15 / camZoom; ctx.stroke();
+                    ctx.setLineDash([]); ctx.shadowBlur = 0; 
+                }
+            });
+            scoringStones.forEach(stone => {
+                ctx.beginPath(); ctx.arc(stone.x, stone.y, stone.radius * 1.5, 0, Math.PI * 2);
+                ctx.fillStyle = stone.team === 'A' ? 'rgba(239, 68, 68, 0.5)' : 'rgba(250, 204, 21, 0.5)'; ctx.fill();
+            });
+        } else { checkCollisions(); }
+
+        stones.forEach(stone => { if(!isShowingResult) stone.update(); stone.draw(); });
+        for (let i = particles.length - 1; i >= 0; i--) { particles[i].update(); particles[i].draw(); if (particles[i].life <= 0) particles.splice(i, 1); }
+        for (let i = fireworks.length - 1; i >= 0; i--) { fireworks[i].update(); fireworks[i].draw(); if (fireworks[i].life <= 0) fireworks.splice(i, 1); }
+        for (let i = popups.length - 1; i >= 0; i--) { popups[i].update(); popups[i].draw(); if (popups[i].life <= 0) popups.splice(i, 1); }
+
+        if (isGameStarted && !isMoving && !isShowingResult) {
+            ctx.globalAlpha = isAiming ? 0.7 : 1.0;
+            let previewRadius = (isSkillActive && characterSkills[currentPlayerName].id === 'power') ? STONE_RADIUS * 2.0 : STONE_RADIUS;
+            let previewSkill = isSkillActive ? characterSkills[currentPlayerName].id : 'none';
+            drawRealStone(START_X, HOUSE_Y, currentTeam, previewRadius, previewSkill);
+            ctx.globalAlpha = 1.0;
+            if (isAiming) drawSmartAimGuide(); 
+        }
+
+        ctx.restore();
+
+        if (isMoving && movingCount === 0 && !isShowingResult) {
+            isMoving = false;
+            
+            if (extraTurnTeam === currentTeam) {
+                extraTurnTeam = null; 
+            } else {
+                if (currentTeam === 'A') { stonesPlayedA++; currentTeam = 'B'; } 
+                else { stonesPlayedB++; currentTeam = 'A'; }
+            }
+            
+            if (obstacles.length < 8) spawnObstacle();
+
+            if (stonesPlayedA >= 5 && stonesPlayedB >= 5) { showRoundResult(); } 
+            else { updateTurnDisplay(); }
+        }
+        requestAnimationFrame(update);
+    }
+
+    function drawSmartAimGuide() {
+        ctx.beginPath(); ctx.moveTo(START_X, HOUSE_Y); ctx.lineTo(currentMouseX, currentMouseY);
+        ctx.setLineDash([10, 10]); ctx.lineDashOffset = -performance.now() / 20; ctx.strokeStyle = '#64748b'; ctx.lineWidth = 4 / camZoom; ctx.stroke(); ctx.setLineDash([]);
+        const rad = angleDeg * (Math.PI / 180); let indicatorLen = Math.max(STONE_RADIUS * 3, power * 5); 
+        let endX = START_X + Math.cos(rad) * indicatorLen; let endY = HOUSE_Y + Math.sin(rad) * indicatorLen;
+        const curveOffset = indicatorLen * 0.2; 
+        if (currentCurl === 'left') { endX += Math.sin(rad) * curveOffset; endY -= Math.cos(rad) * curveOffset; } else if (currentCurl === 'right') { endX -= Math.sin(rad) * curveOffset; endY += Math.cos(rad) * curveOffset; }
+        
+        ctx.beginPath(); ctx.moveTo(START_X, HOUSE_Y); ctx.lineTo(endX, endY);
+        if (isSkillActive) { ctx.strokeStyle = '#ec4899'; ctx.shadowColor = '#a855f7'; ctx.shadowBlur = 10; } 
+        else { if (power >= 65 && power <= 75) ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)'; else ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)'; ctx.shadowBlur = 0; }
+        ctx.lineWidth = 8 / camZoom; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(); ctx.shadowBlur = 0;
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+        if (!isGameStarted || isMoving || isShowingResult) return;
+        const rect = canvas.getBoundingClientRect(); const worldPos = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+        if (Math.hypot(worldPos.x - START_X, worldPos.y - HOUSE_Y) < STONE_RADIUS * 3) { isAiming = true; currentMouseX = worldPos.x; currentMouseY = worldPos.y; }
+    });
+    
+    canvas.addEventListener('mousemove', (e) => {
+        if (!isAiming) return;
+        const rect = canvas.getBoundingClientRect(); const worldPos = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+        currentMouseX = worldPos.x; currentMouseY = worldPos.y;
+        const dx = currentMouseX - START_X; const dy = currentMouseY - HOUSE_Y;
+        power = Math.min(100, Math.hypot(dx, dy) * (100 / (canvas.width * 0.3))); angleDeg = Math.atan2(-dy, -dx) * (180 / Math.PI); 
+        
+        if (isPowerHidden) {
+            powerValueDisplay.innerText = '?';
+            powerValueDisplay.classList.remove('nice-shot');
+        } else {
+            if (power >= 65 && power <= 75) { 
+                powerValueDisplay.innerHTML = `${power.toFixed(0)} <span style="font-size:14px;">(NICE!)</span>`; 
+                powerValueDisplay.classList.add('nice-shot'); 
+            } else { 
+                powerValueDisplay.innerText = `${power.toFixed(0)}%`; 
+                powerValueDisplay.classList.remove('nice-shot'); 
+            }
+        }
+        
+        angleValueDisplay.innerText = isAngleHidden ? '?' : angleDeg.toFixed(1) + '°';
+    });
+    
+    canvas.addEventListener('mouseup', () => { if (isAiming && power > 5) shootStone(false); isAiming = false; powerValueDisplay.classList.remove('nice-shot'); });
+
+    canvas.addEventListener('touchstart', (e) => { 
+        if(e.target.closest('.hud-left-panel') || e.target.closest('.hud-top')) return;
+        const t = e.touches[0]; canvas.dispatchEvent(new MouseEvent('mousedown', {clientX: t.clientX, clientY: t.clientY})); 
+    });
+    canvas.addEventListener('touchmove', (e) => { 
+        if(e.target.closest('.hud-left-panel') || e.target.closest('.hud-top')) return;
+        const t = e.touches[0]; canvas.dispatchEvent(new MouseEvent('mousemove', {clientX: t.clientX, clientY: t.clientY})); 
+    });
+    canvas.addEventListener('touchend', (e) => { 
+        if(e.target.closest('.hud-left-panel') || e.target.closest('.hud-top')) return;
+        canvas.dispatchEvent(new MouseEvent('mouseup')); 
+    });
+
+    function shootStone(isTimeOut = false) {
+        stopTimer(); 
+        let speed = 0, vx = 0, vy = 0;
+
+        if (!isTimeOut) {
+            let shootClone = shootSound.cloneNode(); shootClone.volume = 0.8; shootClone.play().catch(e => {});
+            speed = power * (canvas.width * 0.00012); 
+            const rad = angleDeg * (Math.PI / 180);
+            vx = Math.cos(rad) * speed; vy = Math.sin(rad) * speed;
+        }
+
+        let appliedSkill = 'none';
+        if (isSkillActive && !isTimeOut) {
+            appliedSkill = characterSkills[currentPlayerName].id;
+            characterSkills[currentPlayerName].usesLeft--;
+            if(characterSkills[currentPlayerName].usesLeft <= 0) {
+                let badge = document.getElementById(`badge-${currentPlayerName}`);
+                if(badge) badge.classList.add('skill-used'); 
+            }
+            isSkillActive = false;
+        }
+
+        stones.push(new Stone(START_X, HOUSE_Y, vx, vy, currentTeam, currentCurl, appliedSkill));
+        isMoving = true; power = 0; angleDeg = 0;
+        
+        powerValueDisplay.innerText = isPowerHidden ? '?' : '0%'; 
+        angleValueDisplay.innerText = isAngleHidden ? '?' : '0°';
+        skillBtn.classList.remove('active-skill');
+    }
+
+    function updateTurnDisplay() {
+        if (!isGameStarted) return;
+        document.querySelectorAll('.char-portrait').forEach(el => el.classList.remove('active'));
+
+        if (currentTeam === 'A') currentPlayerName = teamARoster[stonesPlayedA % 2];
+        else currentPlayerName = teamBRoster[stonesPlayedB % 2];
+
+        let activeCharPortrait = document.getElementById(`char-${currentPlayerName}`);
+        if(activeCharPortrait) activeCharPortrait.classList.add('active');
+
+        let remainingA = Math.max(0, 5 - stonesPlayedA);
+        let remainingB = Math.max(0, 5 - stonesPlayedB);
+        let stoneInfo = currentTeam === 'A' ? `(남은 스톤: ${remainingA}개)` : `(남은 스톤: ${remainingB}개)`;
+
+        turnDisplay.innerHTML = `팀 ${currentTeam} (${currentPlayerName}) 턴! <br><span style="font-size:14px; font-weight:normal;">${stoneInfo}</span>`;
+        turnDisplay.className = `turn-indicator ${currentTeam === 'A' ? 'team-a-score-text' : 'team-b-score-text'}`;
+
+        updateStonesIndicator();
+
+        let skillData = characterSkills[currentPlayerName];
+        const mode = document.getElementById('itemMode').value;
+        if (mode === 'no_item') {
+            skillDescDisplay.innerText = `고유스킬: 사용 불가 (노템전)`;
+        } else {
+            skillDescDisplay.innerText = `고유스킬: ${skillData.icon} ${skillData.name} - ${skillData.desc}`;
+        }
+        
+        if (skillData.usesLeft <= 0) {
+            skillBtn.innerText = "⚡ 필살기 사용 불가"; skillBtn.disabled = true; skillBtn.style.opacity = 0.5;
+        } else {
+            let usesText = skillData.usesLeft >= 50 ? "무한" : `${skillData.usesLeft}회 남음`;
+            skillBtn.innerText = `⚡ 필살기 장전 (${usesText})`; skillBtn.disabled = false; skillBtn.style.opacity = 1.0;
+        }
+        isSkillActive = false; skillBtn.classList.remove('active-skill');
+
+        if (isGameStarted) startTimer();
+    }
+
+    function showRoundResult() {
+        isShowingResult = true; scoringStones = []; stopTimer();
+        let hogLineX = HOUSE_X - HOUSE_RING_RADIUS * 2.2;
+        let validStones = stones.map(s => ({ team: s.team, dist: Math.hypot(s.x - HOUSE_X, s.y - HOUSE_Y), x: s.x, obj: s }))
+            .filter(s => s.x > hogLineX).filter(s => s.dist <= HOUSE_RING_RADIUS + s.obj.radius); 
+
+        let titleHTML = "", descHTML = "";
+        if (validStones.length > 0) {
+            validStones.sort((a, b) => a.dist - b.dist);
+            let winningTeam = validStones[0].team; let roundScore = 0;
+            for (let s of validStones) { if(s.team === winningTeam) { roundScore++; scoringStones.push(s.obj); } else break; }
+            if (winningTeam === 'A') tempScoreA = roundScore; else tempScoreB = roundScore;
+            nextRoundStarter = winningTeam;
+            
+            let winnerName = winningTeam === 'A' ? `🔴 팀 A (${teamARoster[0]}/${teamARoster[1]})` : `🟡 팀 B (${teamBRoster[0]}/${teamBRoster[1]})`;
+            titleHTML = `🎉 ${winnerName} <span style="color:#ef4444">${roundScore}점</span> 획득! 🎉`;
+            descHTML = `과녁 중앙에 가장 가까운 1등 스톤은 <b>${winningTeam === 'A' ? "빨간색" : "노란색"}</b>이에요!<br><br>상대팀보다 중앙에 더 가까운 우리 스톤이 총 <span class="result-highlight">${roundScore}개</span> 있습니다.`;
+        } else {
+            nextRoundStarter = startingTeam; titleHTML = `앗! 이번 라운드는 무승부! 😅`; descHTML = `하우스 안에 들어온 스톤이 없어요.`;
+        }
+        document.getElementById('resultTitle').innerHTML = titleHTML; document.getElementById('resultDesc').innerHTML = descHTML;
+        setTimeout(() => { document.getElementById('resultOverlay').style.display = 'block'; }, 1000); 
+    }
+
+    function startNextRound() {
+        document.getElementById('resultOverlay').style.display = 'none';
+        scoreA += tempScoreA; scoreB += tempScoreB; tempScoreA = 0; tempScoreB = 0;
+        document.getElementById('scoreA').innerText = scoreA; document.getElementById('scoreB').innerText = scoreB;
+
+        round++;
+        let maxRound = 5;
+
+        if (round > maxRound) {
+            if (scoreA === scoreB && round === maxRound + 1) {
+                alert("5라운드 동점! 💥 승부를 가리기 위해 연장전(6라운드)을 진행합니다!");
+                
+                if (!document.fullscreenElement) {
+                    let elem = document.documentElement;
+                    if (elem.requestFullscreen) elem.requestFullscreen();
+                    else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
+                    else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
+                    let btn = document.getElementById("fullscreenBtn");
+                    if (btn) btn.innerHTML = "🗔 창모드";
+                }
+
+                document.getElementById('roundInfoContainer').innerHTML = '<span style="color:#facc15; font-weight:900;">🔥 연장전 🔥</span>';
+                startingTeam = nextRoundStarter; currentTeam = startingTeam;
+            } else {
+                let winner = scoreA > scoreB ? "🔴 팀 A" : (scoreB > scoreA ? "🟡 팀 B" : "무승부");
+                alert(`게임 종료! 최종 승자: ${winner} 🎉\n\n확인을 누르시면 초기 설정 화면으로 돌아갑니다.`);
+                round = 1; scoreA = 0; scoreB = 0; startingTeam = 'A'; currentTeam = startingTeam;
+                document.getElementById('scoreA').innerText = scoreA; document.getElementById('scoreB').innerText = scoreB;
+                document.getElementById('roundInfoContainer').innerHTML = 'ROUND <span id="roundDisplay">1</span>/5';
+                isGameStarted = false; resetSkills(); stopTimer();
+                
+                stonesPlayedA = 0; stonesPlayedB = 0;
+                updateStonesIndicator();
+                
+                document.getElementById('startMenuOverlay').style.display = 'flex';
+                return; 
+            }
+        } else {
+            startingTeam = nextRoundStarter; currentTeam = startingTeam;
+            document.getElementById('roundDisplay').innerText = round;
+        }
+
+        bgMusic.pause(); bgMusic.src = bgmList[Math.floor(Math.random() * bgmList.length)];
+        if (isGameStarted) bgMusic.play().catch(e => console.log("BGM 재생 차단됨"));
+
+        stones = []; obstacles = []; scoringStones = []; stonesPlayedA = 0; stonesPlayedB = 0; isShowingResult = false; extraTurnTeam = null;
+        spawnObstacle(); updateTurnDisplay();
+    }
+
+    update();
+</script>
+
+</body>
+</html>
